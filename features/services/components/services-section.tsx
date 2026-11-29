@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import Image from "next/image"
 import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 import { usePublicServices } from "../hooks/useServices"
@@ -13,6 +12,15 @@ const fallbackImages = [
   '/images/revo-singer.jpg',
   '/images/revo-band.jpg',
 ]
+
+function getOptimizedMediaUrl(url?: string | null, width = 1200): string {
+  if (!url || typeof url !== "string") return fallbackImages[0]
+  if (!url.includes("cloudinary.com")) return url
+  const parts = url.split("/upload/")
+  if (parts.length !== 2) return url
+  if (parts[1].startsWith("f_auto")) return url
+  return `${parts[0]}/upload/f_auto,q_auto,c_limit,w_${width}/${parts[1]}`
+}
 
 export function ServicesSection() {
   const { data: services = [] } = usePublicServices()
@@ -29,7 +37,7 @@ export function ServicesSection() {
     : []
 
   return (
-    <section className="py-20 md:py-32 bg-[#050505] relative border-t border-white/5 overflow-hidden">
+    <section className="py-20 md:py-32 bg-[#050505] relative border-t border-white/5 overflow-x-clip">
       
       {/* ── BACKGROUND GLOW ── */}
       <div className="absolute top-[20%] left-[-10%] w-[600px] h-[600px] bg-[#C3143D]/5 rounded-full blur-[150px] pointer-events-none" />
@@ -37,14 +45,14 @@ export function ServicesSection() {
       <div className="max-w-[1500px] mx-auto px-6 md:px-12 flex flex-col lg:flex-row gap-16 lg:gap-24 relative z-10">
         
         {/* ── LEFT COLUMN (STICKY) ── */}
-        <div className="w-full lg:w-5/12 lg:sticky lg:top-32 h-auto lg:h-[calc(100vh-160px)] flex flex-col justify-between">
+        <div className="w-full lg:w-5/12 lg:sticky lg:top-24 h-auto lg:self-start flex flex-col gap-6">
           <div>
             <motion.div 
               initial={{ opacity: 0, x: -20 }}
               whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 1 }}
-              className="flex items-center gap-4 mb-8"
+              className="flex items-center gap-4 mb-5"
             >
               <div className="w-12 h-px bg-[#C3143D]" />
               <span className="text-[#C3143D] text-xs font-bold uppercase tracking-[0.3em]">
@@ -57,7 +65,7 @@ export function ServicesSection() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 1, delay: 0.2 }}
-              className="text-4xl md:text-5xl lg:text-7xl font-sora font-light uppercase text-white leading-tight tracking-widest mb-6"
+              className="text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-sora font-light uppercase text-white leading-tight tracking-widest mb-4"
             >
               We create <br/>
               <span className="font-serif italic text-transparent bg-clip-text bg-gradient-to-r from-white to-gray-500 pr-4">Impact</span>
@@ -74,26 +82,28 @@ export function ServicesSection() {
             </motion.p>
           </div>
 
-          {/* DYNAMIC IMAGE REVEAL CONTAINER (DESKTOP ONLY) */}
-          <div className="hidden lg:block w-full h-[45%] mt-auto relative rounded-3xl overflow-hidden group shadow-2xl" data-cursor="View">
+          {/* DYNAMIC IMAGE REVEAL CONTAINER (DESKTOP ONLY — NATURAL ASPECT RATIO) */}
+          <div className="hidden lg:flex w-full items-start justify-start" data-cursor="View">
             <AnimatePresence mode="wait">
               <motion.div
                 key={hoveredIndex}
-                initial={{ opacity: 0, scale: 1.1 }}
+                initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                className="absolute inset-0"
+                exit={{ opacity: 0, scale: 0.98 }}
+                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                className="relative w-fit max-w-full overflow-hidden rounded-2xl border border-white/15 bg-black group shadow-2xl"
               >
-                <Image 
-                  src={featuredServices[hoveredIndex]?.imageUrl || fallbackImages[hoveredIndex] || fallbackImages[0]} 
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={getOptimizedMediaUrl(
+                    featuredServices[hoveredIndex]?.imageUrl || fallbackImages[hoveredIndex] || fallbackImages[0],
+                    1200
+                  )}
                   alt={featuredServices[hoveredIndex]?.nameEn || "Service"}
-                  fill
-                  className="object-cover grayscale-[30%] group-hover:scale-105 transition-transform duration-2000"
+                  className="block w-auto h-auto max-w-full max-h-[clamp(280px,calc(100vh-420px),520px)] group-hover:scale-[1.03] transition-transform duration-700 ease-out"
                 />
               </motion.div>
             </AnimatePresence>
-            <div className="absolute inset-0 bg-gradient-to-t from-[#050505]/80 via-transparent to-transparent pointer-events-none" />
           </div>
         </div>
 
