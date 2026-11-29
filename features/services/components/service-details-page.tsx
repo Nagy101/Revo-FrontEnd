@@ -25,7 +25,11 @@ function getCleanImage(url: string | null | undefined): string {
   if (!url || url.includes("placehold.co") || url.trim() === "") {
     return "/images/revo-services-card1.jpg"
   }
-  return url
+  if (!url.includes("cloudinary.com")) return url
+  const parts = url.split("/upload/")
+  if (parts.length !== 2) return url
+  if (parts[1].startsWith("f_auto")) return url
+  return `${parts[0]}/upload/f_auto,q_auto,c_limit,w_1400/${parts[1]}`
 }
 
 interface ServiceDetailsPageProps {
@@ -214,27 +218,28 @@ export function ServiceDetailsPage({ id }: ServiceDetailsPageProps) {
       <div className="relative z-10 max-w-6xl mx-auto px-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
           
-          {/* ── LEFT: CINEMA IMAGE SHOWCASE (16:10) ── */}
+          {/* ── LEFT: CINEMA IMAGE SHOWCASE (NATURAL ASPECT RATIO) ── */}
           <div className="lg:col-span-7 flex flex-col gap-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.8, ease: EASE, delay: 0.1 }}
-              className="relative w-full aspect-[16/10] rounded-2xl overflow-hidden border border-white/15 bg-[#0c0c0c] shadow-[0_20px_50px_rgba(0,0,0,0.8)] group"
+              className="relative w-fit max-w-full mx-auto rounded-2xl overflow-hidden border border-white/15 bg-black shadow-[0_20px_50px_rgba(0,0,0,0.8)] group"
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={displayImage}
                 alt={title}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
+                className="block w-auto h-auto max-w-full max-h-[75vh] md:max-h-[650px] group-hover:scale-[1.02] transition-transform duration-700 ease-out"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/15 pointer-events-none" />
 
               {/* Bottom Subtle Label */}
-              <div className="absolute bottom-4 left-5 right-5 flex items-center justify-between text-white">
-                <span className="text-xs font-bold tracking-wider text-white/90 uppercase">
+              <div className="absolute bottom-4 left-5 right-5 flex items-center justify-between gap-3 text-white pointer-events-none">
+                <span className="text-xs font-bold tracking-wider text-white/90 uppercase truncate">
                   {title}
                 </span>
-                <span className="text-[10px] uppercase font-bold tracking-widest text-white/60 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10">
+                <span className="text-[10px] uppercase font-bold tracking-widest text-white/60 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10 shrink-0">
                   Cinema 4K / 8K RAW
                 </span>
               </div>

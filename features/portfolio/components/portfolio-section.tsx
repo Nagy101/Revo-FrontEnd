@@ -1,8 +1,6 @@
 "use client"
 
-import { useRef } from "react"
-import { motion, useScroll, useTransform } from "framer-motion"
-import Image from "next/image"
+import { motion } from "framer-motion"
 import { Play, ArrowUpRight } from "lucide-react"
 import Link from "next/link"
 import { usePublicPortfolios } from "../hooks/usePortfolios"
@@ -24,42 +22,32 @@ function isValidImageCover(url?: string | null): boolean {
   return true
 }
 
-function ProjectCard({ project, index }: { project: any, index: number }) {
-  const cardRef = useRef<HTMLDivElement>(null)
-  
-  const { scrollYProgress } = useScroll({
-    target: cardRef,
-    offset: ["start end", "end start"]
-  })
+function getOptimizedMediaUrl(url?: string | null, width = 1400): string {
+  if (!url || typeof url !== "string") return "/images/revo-hero-bg.jpg"
+  if (!url.includes("cloudinary.com")) return url
+  const parts = url.split("/upload/")
+  if (parts.length !== 2) return url
+  if (parts[1].startsWith("f_auto")) return url
+  return `${parts[0]}/upload/f_auto,q_auto,c_limit,w_${width}/${parts[1]}`
+}
 
-  // Subtle parallax effect for the image inside the card
-  const y = useTransform(scrollYProgress, [0, 1], ["-10%", "10%"])
-  
+function ProjectCard({ project, index }: { project: any, index: number }) {
   const layouts = [
     {
       direction: "md:flex-row",
       imgWidth: "md:w-[55%]",
-      textWidth: "md:w-[35%]",
-      aspect: "aspect-[4/3] md:aspect-[16/10]",
-      justify: "md:justify-between"
+      textWidth: "md:w-[38%]",
+      justify: "md:justify-between",
     },
     {
       direction: "md:flex-row-reverse",
-      imgWidth: "md:w-[40%]",
-      textWidth: "md:w-[45%]",
-      aspect: "aspect-[4/5] md:aspect-[3/4]",
-      justify: "md:justify-around"
+      imgWidth: "md:w-[55%]",
+      textWidth: "md:w-[38%]",
+      justify: "md:justify-between",
     },
-    {
-      direction: "md:flex-row",
-      imgWidth: "md:w-[50%]",
-      textWidth: "md:w-[40%]",
-      aspect: "aspect-[16/9] md:aspect-[4/3]",
-      justify: "md:justify-between"
-    }
   ]
 
-  const layout = layouts[index] || layouts[0]
+  const layout = layouts[index % layouts.length]
   const isVideo = project.thumbnailType === 2
   const hasCover = isValidImageCover(project.thumbnailUrl)
 
@@ -67,55 +55,43 @@ function ProjectCard({ project, index }: { project: any, index: number }) {
   const projectCategory = (project.categoryNameEn || project.categoryNameAr || "Featured Work").trim()
 
   return (
-    <motion.div 
-      ref={cardRef}
+    <motion.div
       initial={{ opacity: 0, y: 80 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-100px" }}
       transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
       className={`relative flex flex-col ${layout.direction} ${layout.justify} gap-8 md:gap-12 items-center w-full my-16 md:my-24`}
     >
-      {/* ── MEDIA CONTAINER (BLACK SPACE IS DEFAULT FOR VIDEOS) ── */}
-      <Link href={`/portfolio/${project.id}`} className="w-full block contents">
-        <div 
+      {/* ── MEDIA CONTAINER (NATURAL ASPECT RATIO, NO CROPPING) ── */}
+      <div className={`w-full ${layout.imgWidth} flex justify-center`}>
+        <Link
+          href={`/portfolio/${project.id}`}
           data-cursor={isVideo ? "Play" : "View"}
-          className={`w-full ${layout.imgWidth} relative ${layout.aspect} overflow-hidden rounded-2xl bg-black border border-white/10 group shadow-2xl cursor-none`}
+          className={`relative ${
+            !hasCover && isVideo ? "w-full aspect-video" : "block w-fit max-w-full"
+          } overflow-hidden rounded-2xl bg-black border border-white/10 group shadow-2xl cursor-none`}
         >
           {hasCover ? (
-            isVideo ? (
-              <Image
-                src={project.thumbnailUrl}
-                alt={projectTitle}
-                fill
-                sizes="(max-width: 768px) 100vw, 60vw"
-                className="object-contain bg-black transition-transform duration-700 group-hover:scale-[1.02]"
-              />
-            ) : (
-              <motion.div style={{ y, height: "120%" }} className="absolute inset-0 w-full top-[-10%]">
-                <Image
-                  src={project.thumbnailUrl}
-                  alt={projectTitle}
-                  fill
-                  sizes="(max-width: 768px) 100vw, 60vw"
-                  className="object-cover transition-transform duration-1500 ease-cinematic group-hover:scale-105"
-                />
-              </motion.div>
-            )
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={getOptimizedMediaUrl(project.thumbnailUrl, 1400)}
+              alt={projectTitle}
+              loading="lazy"
+              className="block w-auto h-auto max-w-full max-h-[75vh] md:max-h-[650px] transition-transform duration-700 ease-out group-hover:scale-[1.02]"
+            />
           ) : isVideo ? (
             /* Pure black space is default when no cover image is set */
             <div className="w-full h-full bg-black" />
           ) : (
-            <Image
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
               src="/images/revo-hero-bg.jpg"
               alt={projectTitle}
-              fill
-              sizes="(max-width: 768px) 100vw, 60vw"
-              className="object-cover transition-transform duration-1500 ease-cinematic group-hover:scale-105"
+              loading="lazy"
+              className="block w-auto h-auto max-w-full max-h-[75vh] md:max-h-[650px] transition-transform duration-700 ease-out group-hover:scale-[1.02]"
             />
           )}
-          
-          <div className="absolute inset-0 bg-[#050505]/10 group-hover:bg-transparent transition-colors duration-700" />
-          
+
           {isVideo && (
             <div className="absolute inset-0 flex items-center justify-center transition-all duration-500">
               <div className="w-16 h-16 md:w-20 md:h-20 bg-[#C3143D] rounded-full flex items-center justify-center shadow-[0_0_30px_rgba(195,20,61,0.55)] group-hover:scale-110 transition-transform duration-300">
@@ -123,8 +99,8 @@ function ProjectCard({ project, index }: { project: any, index: number }) {
               </div>
             </div>
           )}
-        </div>
-      </Link>
+        </Link>
+      </div>
 
       {/* ── INFO CONTAINER ── */}
       <div className={`w-full ${layout.textWidth} flex flex-col justify-center relative z-10`}>
