@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import Link from "next/link";
 import {
   Play,
@@ -20,7 +20,6 @@ import {
   useMotionValue,
   useSpring,
 } from "framer-motion";
-import { CloudinaryImage } from "@/components/ui/cloudinary-image";
 import { usePublicPortfolios } from "../hooks/usePortfolios";
 import { PortfolioItem, MediaType } from "../types";
 import { useAllCategories } from "@/features/categories/hooks/useCategories";
@@ -52,6 +51,24 @@ function getOptimizedImageUrl(url?: string | null, width = 960): string {
   if (parts.length !== 2) return url;
   if (parts[1].startsWith("f_auto")) return url;
   return `${parts[0]}/upload/f_auto,q_auto,c_limit,w_${width}/${parts[1]}`;
+}
+
+function useResponsiveGridColumns(): number {
+  const [cols, setCols] = useState(3);
+
+  useEffect(() => {
+    const updateCols = () => {
+      const w = window.innerWidth;
+      if (w < 640) setCols(1);
+      else if (w < 1024) setCols(2);
+      else setCols(3);
+    };
+    updateCols();
+    window.addEventListener("resize", updateCols);
+    return () => window.removeEventListener("resize", updateCols);
+  }, []);
+
+  return cols;
 }
 
 function MarqueeStrip() {
@@ -150,10 +167,43 @@ export function PortfolioListingPage() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isMounted, setIsMounted] = useState(false);
+  const [categoryRatios, setCategoryRatios] = useState<Record<string, number>>({});
 
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  const handleCategoryMeasure = useCallback((id: string, img: HTMLImageElement | null) => {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    const ratio = img.naturalHeight / img.naturalWidth;
+    setCategoryRatios((prev) => {
+      if (prev[id] && Math.abs(prev[id] - ratio) < 0.01) return prev;
+      return { ...prev, [id]: ratio };
+    });
+  }, []);
+
+  const columnCount = useResponsiveGridColumns();
+  const categoryMasonryColumns = useMemo(() => {
+    const cols: Array<Array<{ cat: any; globalIndex: number }>> = Array.from(
+      { length: columnCount },
+      () => []
+    );
+    const colHeights = Array(columnCount).fill(0);
+
+    enrichedCategories.forEach((cat: any, globalIndex: number) => {
+      const estimatedMediaRatio = categoryRatios[cat.id] || 0.9;
+      let shortestCol = 0;
+      for (let c = 1; c < columnCount; c++) {
+        if (colHeights[c] < colHeights[shortestCol]) {
+          shortestCol = c;
+        }
+      }
+      cols[shortestCol].push({ cat, globalIndex });
+      colHeights[shortestCol] += estimatedMediaRatio + 0.34;
+    });
+
+    return cols;
+  }, [enrichedCategories, columnCount, categoryRatios]);
 
   const projectsRef = useRef<HTMLDivElement>(null);
 
@@ -583,80 +633,102 @@ export function PortfolioListingPage() {
             </div>
           ) : (
             <div className="space-y-16">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
-                {enrichedCategories.map((cat: any, index: number) => (
-                  <motion.div
-                    key={cat.id}
-                    initial={{ opacity: 0, y: 28 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, margin: "-40px" }}
-                    transition={{ duration: 0.55, ease: EASE, delay: Math.min(index * 0.05, 0.25) }}
-                  >
-                    <Link
-                      href={`/portfolio/category/${cat.id}`}
-                      className="block h-full group"
-                    >
+              <div
+                className="grid gap-6 md:gap-8 items-start"
+                style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
+              >
+                {categoryMasonryColumns.map((col, colIdx) => (
+                  <div key={`cat-hub-col-${colIdx}`} className="flex flex-col gap-6 md:gap-8">
+                    {col.map(({ cat, globalIndex }) => (
                       <motion.div
-                        whileHover={{ y: -6, scale: 1.015 }}
-                        transition={{ duration: 0.4, ease: EASE }}
-                        className="relative rounded-2xl md:rounded-[1.75rem] overflow-hidden aspect-[4/3] sm:aspect-[5/4] border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_40px_rgba(0,0,0,0.75)] hover:shadow-[0_24px_55px_rgba(195,20,61,0.28)] bg-black cursor-pointer h-full flex flex-col justify-between p-6 md:p-7"
+                        key={cat.id}
+                        initial={{ opacity: 0, y: 24 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, margin: "-40px" }}
+                        transition={{
+                          duration: 0.5,
+                          ease: EASE,
+                          delay: Math.min(globalIndex * 0.04, 0.2),
+                        }}
                       >
-                        {/* Category Cover Image */}
-                        <div className="absolute inset-0 z-0 overflow-hidden bg-black">
-                          <CloudinaryImage
-                            src={cat.coverImage}
-                            alt={cat.displayName}
-                            fill
-                            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                            className="object-cover object-[center_25%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/20" />
-                          <div className="absolute inset-0 bg-gradient-to-tr from-[#C3143D]/25 via-transparent to-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
-                        </div>
-
-                        {/* Top Bar: Project Count Badge & Index */}
-                        <div className="relative z-10 flex items-center justify-between">
-                          <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/10 text-white/90 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5 shadow-lg group-hover:border-[#C3143D]/50 transition-colors">
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                cat.count > 0
-                                  ? "bg-[#C3143D] animate-pulse shadow-[0_0_8px_#C3143D]"
-                                  : "bg-white/40"
-                              }`}
-                            />
-                            {cat.count > 0
-                              ? `${cat.count} ${cat.count === 1 ? "Project" : "Projects"}`
-                              : "Coming Soon"}
-                          </div>
-                          <span className="text-white/35 font-sora font-extrabold text-sm tracking-wider group-hover:text-white/85 transition-colors">
-                            {String(index + 1).padStart(2, "0")}
-                          </span>
-                        </div>
-
-                        {/* Bottom Content: Category Title & Explore CTA */}
-                        <div className="relative z-10 mt-auto pt-8">
-                          <h3 className="text-2xl md:text-[1.7rem] font-sora font-extrabold uppercase text-white tracking-tight group-hover:text-red-100 transition-colors drop-shadow-md leading-tight">
-                            {cat.displayName}
-                          </h3>
-
-                          <div className="mt-4 pt-4 border-t border-white/15 flex items-center justify-between">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C3143D] group-hover:text-red-300 transition-colors">
-                              {cat.count > 0 ? "Explore Category" : "View Category"}
-                            </span>
-                            <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-md group-hover:bg-[#C3143D] flex items-center justify-center transition-colors">
-                              <ArrowUpRight
-                                size={14}
-                                className="text-white group-hover:rotate-45 transition-transform duration-300"
+                        <Link
+                          href={`/portfolio/category/${cat.id}`}
+                          className="block group"
+                        >
+                          <motion.div
+                            whileHover={{ y: -6 }}
+                            transition={{ duration: 0.35, ease: EASE }}
+                            className="relative rounded-2xl md:rounded-[1.5rem] overflow-hidden border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_40px_rgba(0,0,0,0.75)] hover:shadow-[0_24px_55px_rgba(195,20,61,0.28)] bg-[#0b0b0b] cursor-pointer flex flex-col"
+                          >
+                            {/* Natural-Ratio Category Cover Image (Zero Cropping, Zero Black Bars) */}
+                            <div className="relative w-full overflow-hidden bg-black">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={getOptimizedImageUrl(cat.coverImage, 960)}
+                                alt={cat.displayName}
+                                loading={globalIndex < 6 ? "eager" : "lazy"}
+                                ref={(el) => {
+                                  if (el?.complete && el.naturalWidth) {
+                                    handleCategoryMeasure(cat.id, el);
+                                  }
+                                }}
+                                onLoad={(e) =>
+                                  handleCategoryMeasure(cat.id, e.currentTarget)
+                                }
+                                className="w-full h-auto block object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                               />
-                            </div>
-                          </div>
-                        </div>
 
-                        {/* Hover Light Sheen */}
-                        <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full bg-gradient-to-r from-transparent via-white/10 to-transparent transition-transform duration-1000 pointer-events-none" />
+                              {/* Subtle top readability scrim */}
+                              <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 via-black/20 to-transparent pointer-events-none" />
+                              {/* Subtle crimson hover tint */}
+                              <div className="absolute inset-0 bg-gradient-to-tr from-[#C3143D]/20 via-transparent to-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
+
+                              {/* Top Bar: Project Count Badge & Index */}
+                              <div className="absolute top-4 left-4 right-4 z-10 flex items-center justify-between pointer-events-none">
+                                <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white/95 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5 shadow-lg group-hover:border-[#C3143D]/50 transition-colors">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      cat.count > 0
+                                        ? "bg-[#C3143D] animate-pulse shadow-[0_0_8px_#C3143D]"
+                                        : "bg-white/40"
+                                    }`}
+                                  />
+                                  {cat.count > 0
+                                    ? `${cat.count} ${cat.count === 1 ? "Project" : "Projects"}`
+                                    : "Coming Soon"}
+                                </div>
+                                <span className="text-white/75 font-sora font-extrabold text-xs tracking-wider px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10">
+                                  {String(globalIndex + 1).padStart(2, "0")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Clean Card Footer: Category Title & Explore CTA */}
+                            <div className="p-5 sm:p-6 bg-gradient-to-b from-[#111111] to-[#080808] border-t border-white/10 flex flex-col gap-3">
+                              <h3 className="text-xl sm:text-2xl font-sora font-extrabold uppercase text-white tracking-tight group-hover:text-red-100 transition-colors leading-tight">
+                                {cat.displayName}
+                              </h3>
+
+                              <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C3143D] group-hover:text-red-300 transition-colors">
+                                  {cat.count > 0 ? "Explore Category" : "View Category"}
+                                </span>
+                                <div className="w-8 h-8 rounded-full bg-white/10 group-hover:bg-[#C3143D] flex items-center justify-center transition-colors">
+                                  <ArrowUpRight
+                                    size={14}
+                                    className="text-white group-hover:rotate-45 transition-transform duration-300"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Hover Light Sheen */}
+                            <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full bg-gradient-to-r from-transparent via-white/10 to-transparent transition-transform duration-1000 pointer-events-none" />
+                          </motion.div>
+                        </Link>
                       </motion.div>
-                    </Link>
-                  </motion.div>
+                    ))}
+                  </div>
                 ))}
               </div>
 
@@ -705,36 +777,37 @@ export function PortfolioListingPage() {
                       </h3>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8 items-start">
                       {matchingCategories.map((cat: any, index: number) => (
                         <Link
                           key={cat.id}
                           href={`/portfolio/category/${cat.id}`}
-                          className="block h-full group"
+                          className="block group"
                         >
-                          <div className="relative rounded-2xl overflow-hidden aspect-[4/3] border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_35px_rgba(0,0,0,0.7)] bg-black h-full flex flex-col justify-between p-6">
-                            <div className="absolute inset-0 z-0 overflow-hidden bg-black">
-                              <CloudinaryImage
-                                src={cat.coverImage}
+                          <div className="relative rounded-2xl overflow-hidden border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_35px_rgba(0,0,0,0.7)] bg-[#0b0b0b] flex flex-col">
+                            <div className="relative w-full overflow-hidden bg-black">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={getOptimizedImageUrl(cat.coverImage, 960)}
                                 alt={cat.displayName}
-                                fill
-                                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                                className="object-cover object-[center_25%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                                loading="lazy"
+                                className="w-full h-auto block object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                               />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-black/20" />
-                            </div>
-
-                            <div className="relative z-10 flex items-center justify-between">
-                              <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/10 text-white/90 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#C3143D]" />
-                                {cat.count} {cat.count === 1 ? "Project" : "Projects"}
+                              <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 via-black/20 to-transparent pointer-events-none" />
+                              <div className="absolute top-4 left-4 right-4 z-10 flex items-center justify-between pointer-events-none">
+                                <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white/95 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#C3143D]" />
+                                  {cat.count > 0
+                                    ? `${cat.count} ${cat.count === 1 ? "Project" : "Projects"}`
+                                    : "Coming Soon"}
+                                </div>
+                                <span className="text-white/75 font-sora font-extrabold text-xs px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10">
+                                  {String(index + 1).padStart(2, "0")}
+                                </span>
                               </div>
-                              <span className="text-white/35 font-sora font-extrabold text-sm">
-                                {String(index + 1).padStart(2, "0")}
-                              </span>
                             </div>
 
-                            <div className="relative z-10 mt-auto pt-6 flex items-end justify-between gap-3">
+                            <div className="p-5 bg-gradient-to-b from-[#111111] to-[#080808] border-t border-white/10 flex items-center justify-between gap-3">
                               <h4 className="text-xl font-sora font-extrabold uppercase text-white tracking-tight">
                                 {cat.displayName}
                               </h4>
