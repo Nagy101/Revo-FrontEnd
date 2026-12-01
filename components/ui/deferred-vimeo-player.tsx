@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { Play } from "lucide-react"
 
 interface DeferredVimeoPlayerProps {
@@ -9,9 +9,17 @@ interface DeferredVimeoPlayerProps {
   thumbnailUrl?: string
   onClick?: () => void
   autoPlay?: boolean
+  onAspectRatioDetected?: (ratio: number) => void
 }
 
 type VideoPlatform = "youtube" | "vimeo" | "drive" | "instagram" | "direct"
+
+interface CachedOEmbed {
+  aspectRatio?: number
+  thumbnailUrl?: string
+}
+
+const vimeoOEmbedCache = new Map<string, CachedOEmbed>()
 
 function isLikelyImageUrl(url?: string | null): boolean {
   if (!url || !url.trim()) return false
@@ -36,6 +44,7 @@ function parseVideoSource(rawInput: string): {
   id: string
   hash?: string
   embedUrl: string
+  defaultAspectRatio: number
 } {
   const input = (rawInput || "").trim()
 
@@ -46,17 +55,19 @@ function parseVideoSource(rawInput: string): {
     input.startsWith("/videos/") ||
     input.startsWith("blob:")
   ) {
-    return { platform: "direct", id: input, embedUrl: input }
+    return { platform: "direct", id: input, embedUrl: input, defaultAspectRatio: 16 / 9 }
   }
 
   // 2. YouTube (watch, youtu.be, shorts, embed, live)
   if (input.includes("youtube.com") || input.includes("youtu.be") || input.includes("youtube-nocookie.com")) {
     let id = ""
+    let isShort = false
     try {
       const url = new URL(input)
       if (url.hostname.includes("youtu.be")) {
         id = url.pathname.slice(1).split("/")[0].split("?")[0]
       } else if (url.pathname.includes("/shorts/")) {
+        isShort = true
         id = url.pathname.split("/shorts/")[1]?.split("/")[0]?.split("?")[0] || ""
       } else if (url.pathname.includes("/embed/")) {
         id = url.pathname.split("/embed/")[1]?.split("/")[0]?.split("?")[0] || ""
@@ -66,6 +77,7 @@ function parseVideoSource(rawInput: string): {
         id = url.searchParams.get("v") || url.pathname.split("/").filter(Boolean).pop() || ""
       }
     } catch {
+      isShort = input.includes("/shorts/")
       const match = input.match(/(?:shorts\/|embed\/|live\/|v=|youtu\.be\/)([\w-]{6,})/)
       if (match) id = match[1]
     }
@@ -73,6 +85,7 @@ function parseVideoSource(rawInput: string): {
       platform: "youtube",
       id,
       embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&playsinline=1`,
+      defaultAspectRatio: isShort ? 9 / 16 : 16 / 9,
     }
   }
 
@@ -85,6 +98,7 @@ function parseVideoSource(rawInput: string): {
       platform: "drive",
       id,
       embedUrl: id ? `https://drive.google.com/file/d/${id}/preview` : input,
+      defaultAspectRatio: 16 / 9,
     }
   }
 
@@ -98,6 +112,7 @@ function parseVideoSource(rawInput: string): {
         platform: "instagram",
         id: code,
         embedUrl: `https://www.instagram.com/${kind}/${code}/embed`,
+        defaultAspectRatio: kind === "reel" ? 9 / 16 : 4 / 5,
       }
     }
   }
@@ -130,16 +145,26 @@ function parseVideoSource(rawInput: string): {
         }
       }
     }
+    const queryParts = [
+      hash ? `h=${encodeURIComponent(hash)}` : null,
+      "autoplay=1",
+      "title=0",
+      "byline=0",
+      "portrait=0",
+      "transparent=0",
+    ].filter(Boolean)
+
     return {
       platform: "vimeo",
       id,
       hash,
-      embedUrl: `https://player.vimeo.com/video/${id}?autoplay=1&title=0&byline=0&portrait=0${hash ? `&h=${hash}` : ""}`,
+      embedUrl: `https://player.vimeo.com/video/${id}?${queryParts.join("&")}`,
+      defaultAspectRatio: 16 / 9,
     }
   }
 
   // Fallback: direct video attempt
-  return { platform: "direct", id: input, embedUrl: input }
+  return { platform: "direct", id: input, embedUrl: input, defaultAspectRatio: 16 / 9 }
 }
 
 export function DeferredVimeoPlayer({
@@ -148,36 +173,83 @@ export function DeferredVimeoPlayer({
   thumbnailUrl,
   onClick,
   autoPlay = false,
+  onAspectRatioDetected,
 }: DeferredVimeoPlayerProps) {
   const initialCleanThumb = isLikelyImageUrl(thumbnailUrl) ? thumbnailUrl : undefined
   const [isLoaded, setIsLoaded] = useState(autoPlay)
   const [thumbnail, setThumbnail] = useState<string | undefined>(initialCleanThumb)
+  const hasAuthoritativeRatioRef = useRef(false)
 
   const parsed = parseVideoSource(videoId)
+
+  const reportAspectRatio = useCallback(
+    (ratio: number, authoritative = false) => {
+      if (!onAspectRatioDetected || !Number.isFinite(ratio) || ratio <= 0.2 || ratio > 4) return
+      if (!authoritative && hasAuthoritativeRatioRef.current) return
+      if (authoritative) hasAuthoritativeRatioRef.current = true
+      onAspectRatioDetected(ratio)
+    },
+    [onAspectRatioDetected]
+  )
+
+  useEffect(() => {
+    hasAuthoritativeRatioRef.current = false
+  }, [videoId])
 
   useEffect(() => {
     setThumbnail(isLikelyImageUrl(thumbnailUrl) ? thumbnailUrl : undefined)
   }, [thumbnailUrl])
 
+  // Report known platform ratios (e.g. YouTube Shorts, Instagram Reels) immediately
   useEffect(() => {
-    if (!thumbnail && parsed.id) {
-      if (parsed.platform === "youtube") {
+    if (parsed.defaultAspectRatio !== 16 / 9) {
+      reportAspectRatio(parsed.defaultAspectRatio, true)
+    }
+  }, [parsed.defaultAspectRatio, reportAspectRatio])
+
+  // Fetch Vimeo oEmbed for exact real video dimensions (and fallback thumbnail if needed)
+  useEffect(() => {
+    if (!parsed.id) return
+
+    if (parsed.platform === "youtube") {
+      if (!thumbnail) {
         setThumbnail(`https://img.youtube.com/vi/${parsed.id}/maxresdefault.jpg`)
-      } else if (parsed.platform === "vimeo") {
-        const vimeoTarget = parsed.hash
-          ? `https://vimeo.com/${parsed.id}/${parsed.hash}`
-          : `https://vimeo.com/${parsed.id}`
-        fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(vimeoTarget)}`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            if (data?.thumbnail_url) {
-              setThumbnail(data.thumbnail_url)
-            }
-          })
-          .catch(() => {})
+      }
+      return
+    }
+
+    if (parsed.platform === "vimeo") {
+      const vimeoTarget = parsed.hash
+        ? `https://vimeo.com/${parsed.id}/${parsed.hash}`
+        : `https://vimeo.com/${parsed.id}`
+
+      const cached = vimeoOEmbedCache.get(vimeoTarget)
+      if (cached) {
+        if (cached.aspectRatio) reportAspectRatio(cached.aspectRatio, true)
+        if (!thumbnail && cached.thumbnailUrl) setThumbnail(cached.thumbnailUrl)
+        return
+      }
+
+      let cancelled = false
+      fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(vimeoTarget)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled || !data) return
+          const w = Number(data.width)
+          const h = Number(data.height)
+          const ratio = w > 0 && h > 0 ? w / h : undefined
+          const thumb = typeof data.thumbnail_url === "string" ? data.thumbnail_url : undefined
+          vimeoOEmbedCache.set(vimeoTarget, { aspectRatio: ratio, thumbnailUrl: thumb })
+          if (ratio) reportAspectRatio(ratio, true)
+          if (!thumbnail && thumb) setThumbnail(thumb)
+        })
+        .catch(() => {})
+
+      return () => {
+        cancelled = true
       }
     }
-  }, [parsed.id, parsed.platform, parsed.hash, thumbnail])
+  }, [parsed.id, parsed.platform, parsed.hash, thumbnail, reportAspectRatio])
 
   return (
     <div className="relative w-full h-full bg-black flex items-center justify-center group overflow-hidden">
@@ -199,7 +271,18 @@ export function DeferredVimeoPlayer({
             <img
               src={thumbnail}
               alt={title}
-              className="w-full h-full object-contain bg-black opacity-85 group-hover:opacity-70 transition-opacity duration-300"
+              ref={(el) => {
+                if (el?.complete && el.naturalWidth && el.naturalHeight) {
+                  reportAspectRatio(el.naturalWidth / el.naturalHeight)
+                }
+              }}
+              onLoad={(e) => {
+                const img = e.currentTarget
+                if (img.naturalWidth && img.naturalHeight) {
+                  reportAspectRatio(img.naturalWidth / img.naturalHeight)
+                }
+              }}
+              className="w-full h-full object-cover opacity-90 group-hover:opacity-75 group-hover:scale-[1.02] transition-all duration-500"
               onError={() => {
                 if (parsed.platform === "youtube" && thumbnail.includes("maxresdefault")) {
                   setThumbnail(`https://img.youtube.com/vi/${parsed.id}/hqdefault.jpg`)
@@ -226,12 +309,19 @@ export function DeferredVimeoPlayer({
           autoPlay
           playsInline
           preload="metadata"
-          className="w-full h-full object-contain bg-black"
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget
+            if (v.videoWidth && v.videoHeight) {
+              reportAspectRatio(v.videoWidth / v.videoHeight, true)
+            }
+          }}
+          className="w-full h-full object-cover bg-black"
         />
       ) : (
         <iframe
           src={parsed.embedUrl}
           className="absolute inset-0 w-full h-full bg-black border-0"
+          style={{ colorScheme: "light", backgroundColor: "#000000" }}
           allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
           allowFullScreen
           title={title}

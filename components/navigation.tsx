@@ -121,17 +121,22 @@ export function Navigation() {
 
             {/* Desktop Navigation (Perfect Center Anchor) */}
             <div className="hidden lg:flex items-center gap-7 xl:gap-8 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10">
-              {navItems.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-2 text-sm font-medium transition-colors duration-200 hover:text-primary whitespace-nowrap ${
-                    pathname === item.href ? "text-primary font-semibold" : "text-foreground/80"
-                  }`}
-                >
-                  {item.name}
-                </Link>
-              ))}
+              {navItems.map((item) => {
+                const isActive =
+                  pathname === item.href ||
+                  (item.href !== "/" && pathname.startsWith(`${item.href}/`))
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex items-center gap-2 text-sm font-medium transition-colors duration-200 hover:text-primary whitespace-nowrap ${
+                      isActive ? "text-primary font-semibold" : "text-foreground/80"
+                    }`}
+                  >
+                    {item.name}
+                  </Link>
+                )
+              })}
             </div>
 
             {/* Desktop Actions (CTA on Right) */}
@@ -220,7 +225,9 @@ export function Navigation() {
               >
                 <div className="space-y-2.5">
                   {navItems.map((item) => {
-                    const isActive = pathname === item.href
+                    const isActive =
+                      pathname === item.href ||
+                      (item.href !== "/" && pathname.startsWith(`${item.href}/`))
                     return (
                       <div key={item.href}>
                         <Link
