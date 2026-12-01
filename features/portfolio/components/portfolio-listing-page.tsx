@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import {
   Play,
@@ -9,6 +9,8 @@ import {
   Sparkles,
   ArrowDown,
   Flame,
+  Layers,
+  Images,
 } from "lucide-react";
 import {
   motion,
@@ -41,6 +43,15 @@ function isValidImageCover(url?: string | null): boolean {
     return false;
   }
   return true;
+}
+
+function getOptimizedImageUrl(url?: string | null, width = 960): string {
+  if (!url || typeof url !== "string") return "/images/revo-hero-bg.jpg";
+  if (!url.includes("cloudinary.com")) return url;
+  const parts = url.split("/upload/");
+  if (parts.length !== 2) return url;
+  if (parts[1].startsWith("f_auto")) return url;
+  return `${parts[0]}/upload/f_auto,q_auto,c_limit,w_${width}/${parts[1]}`;
 }
 
 function MarqueeStrip() {
@@ -88,28 +99,56 @@ function MarqueeStrip() {
 }
 
 export function PortfolioListingPage() {
-  const { data: portfolios = [] } = usePublicPortfolios();
-  const { data: categoriesData = [] } = useAllCategories();
+  const { data: portfolios = [], isLoading: isLoadingPortfolios } = usePublicPortfolios();
+  const { data: categoriesData = [], isLoading: isLoadingCategories } = useAllCategories();
 
-  const categories = Array.isArray(categoriesData) ? categoriesData : [];
-  const rawProjects: PortfolioItem[] = Array.isArray(portfolios) ? portfolios : [];
+  const categories = useMemo(
+    () => (Array.isArray(categoriesData) ? categoriesData : []),
+    [categoriesData]
+  );
+  const rawProjects: PortfolioItem[] = useMemo(
+    () => (Array.isArray(portfolios) ? portfolios : []),
+    [portfolios]
+  );
 
-  // Active categories: sort by orderIndex, trim whitespace, and filter out categories with 0 projects
-  const activeCategories = categories
-    .map((cat: any) => ({
-      ...cat,
-      nameEn: (cat.nameEn || "").trim(),
-      displayName: (cat.nameEn || cat.nameAr || "").trim(),
-      count: rawProjects.filter(
-        (p) => p.categoryId && cat.id && p.categoryId.toLowerCase() === cat.id.toLowerCase()
-      ).length,
-    }))
-    .filter((cat: any) => cat.count > 0)
-    .sort((a: any, b: any) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+  // Enrich & sort all categories by orderIndex, preserving uploaded cover images
+  const enrichedCategories = useMemo(() => {
+    return categories
+      .map((cat: any) => {
+        const categoryProjects = rawProjects
+          .filter(
+            (p) =>
+              p.categoryId &&
+              cat.id &&
+              p.categoryId.toLowerCase() === String(cat.id).toLowerCase()
+          )
+          .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
 
-  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+        const count = isLoadingPortfolios
+          ? cat.portfolioItemsCount ?? categoryProjects.length
+          : categoryProjects.length;
+
+        // Primary cover: Category uploaded image -> fallback to first valid project thumbnail -> fallback hero bg
+        const fallbackProjectCover = categoryProjects.find((p) =>
+          isValidImageCover(p.thumbnailUrl)
+        )?.thumbnailUrl;
+
+        const coverImage = isValidImageCover(cat.imageUrl)
+          ? cat.imageUrl
+          : fallbackProjectCover || "/images/revo-hero-bg.jpg";
+
+        return {
+          ...cat,
+          nameEn: (cat.nameEn || "").trim(),
+          displayName: (cat.nameEn || cat.nameAr || "Collection").trim(),
+          count,
+          coverImage,
+        };
+      })
+      .sort((a: any, b: any) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+  }, [categories, rawProjects, isLoadingPortfolios]);
+
   const [searchQuery, setSearchQuery] = useState("");
-
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
@@ -148,7 +187,7 @@ export function PortfolioListingPage() {
   const spotlightX = useTransform(smoothPixelX, (x) => x - 800);
   const spotlightY = useTransform(smoothPixelY, (y) => y - 800);
 
-  const handleScrollToProjects = () => {
+  const handleScrollToCategories = () => {
     if (projectsRef.current) {
       const y =
         projectsRef.current.getBoundingClientRect().top + window.scrollY - 80;
@@ -156,26 +195,31 @@ export function PortfolioListingPage() {
     }
   };
 
-  // Filtering logic
-  let filteredProjects: PortfolioItem[] = [...rawProjects].sort(
-    (a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0)
-  );
-  if (selectedCategory !== "All") {
-    filteredProjects = filteredProjects.filter(
-      (p) =>
-        p.categoryId &&
-        selectedCategory &&
-        p.categoryId.toLowerCase() === selectedCategory.toLowerCase()
+  // Search filtering (matches categories + individual projects across all categories)
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = trimmedQuery.length > 0;
+
+  const matchingCategories = useMemo(() => {
+    if (!isSearching) return enrichedCategories;
+    return enrichedCategories.filter(
+      (cat: any) =>
+        cat.displayName.toLowerCase().includes(trimmedQuery) ||
+        (cat.nameAr || "").toLowerCase().includes(trimmedQuery)
     );
-  }
-  if (searchQuery.trim()) {
-    const q = searchQuery.toLowerCase();
-    filteredProjects = filteredProjects.filter(
-      (p) =>
-        p.captionEn?.toLowerCase().includes(q) ||
-        p.captionAr?.toLowerCase().includes(q)
-    );
-  }
+  }, [enrichedCategories, isSearching, trimmedQuery]);
+
+  const matchingProjects = useMemo(() => {
+    if (!isSearching) return [];
+    return [...rawProjects]
+      .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+      .filter(
+        (p) =>
+          p.captionEn?.toLowerCase().includes(trimmedQuery) ||
+          p.captionAr?.toLowerCase().includes(trimmedQuery) ||
+          p.categoryNameEn?.toLowerCase().includes(trimmedQuery) ||
+          p.categoryNameAr?.toLowerCase().includes(trimmedQuery)
+      );
+  }, [rawProjects, isSearching, trimmedQuery]);
 
   return (
     <div className="min-h-screen bg-[#050505]">
@@ -302,12 +346,12 @@ export function PortfolioListingPage() {
           >
             <button
               type="button"
-              onClick={handleScrollToProjects}
+              onClick={handleScrollToCategories}
               className="group relative px-6 py-2.5 md:px-7 md:py-3 bg-[#C3143D] text-white overflow-hidden rounded-full font-semibold tracking-widest uppercase text-xs md:text-sm shadow-[0_0_25px_rgba(195,20,61,0.4)] hover:shadow-[0_0_45px_rgba(195,20,61,0.6)] hover:scale-105 transition-all duration-300 inline-flex items-center justify-center cursor-pointer"
             >
               <div className="absolute inset-0 w-full h-full bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-500 ease-cinematic" />
               <span className="relative flex items-center gap-2">
-                Explore Projects{" "}
+                Explore Categories{" "}
                 <ArrowDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
               </span>
             </button>
@@ -328,7 +372,7 @@ export function PortfolioListingPage() {
             className="flex flex-row items-center justify-center gap-4 sm:gap-6 mt-4 sm:mt-5 w-full max-w-xl mx-auto z-20"
           >
             <div
-              onClick={handleScrollToProjects}
+              onClick={handleScrollToCategories}
               className="cursor-pointer h-[150px] sm:h-[175px] md:h-[195px] aspect-[16/10]"
             >
               <motion.div
@@ -342,7 +386,7 @@ export function PortfolioListingPage() {
                     className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent pointer-events-none" />
-                  
+
                   <div className="absolute bottom-1.5 left-2.5 right-2.5 flex items-center justify-between text-white">
                     <p className="text-[11px] sm:text-xs font-bold truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                       Stage Vocals
@@ -356,7 +400,7 @@ export function PortfolioListingPage() {
             </div>
 
             <div
-              onClick={handleScrollToProjects}
+              onClick={handleScrollToCategories}
               className="cursor-pointer h-[150px] sm:h-[175px] md:h-[195px] aspect-[2/3]"
             >
               <motion.div
@@ -370,7 +414,7 @@ export function PortfolioListingPage() {
                     className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent pointer-events-none" />
-                  
+
                   <div className="absolute bottom-1.5 left-2.5 right-2.5 flex items-center justify-between text-white">
                     <p className="text-[11px] sm:text-xs font-bold truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                       Solo Energy
@@ -387,10 +431,10 @@ export function PortfolioListingPage() {
 
         {/* ── ROTATING BADGE ── */}
         <motion.div
-          onClick={handleScrollToProjects}
+          onClick={handleScrollToCategories}
           role="button"
           tabIndex={0}
-          aria-label="Scroll to projects"
+          aria-label="Scroll to categories"
           initial={{ opacity: 0, scale: 0 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 1.5, delay: 1.2, ease: EASE }}
@@ -432,7 +476,7 @@ export function PortfolioListingPage() {
       {/* ─── MARQUEE ─── */}
       <MarqueeStrip />
 
-      {/* ─── WORKS SECTION ─── */}
+      {/* ─── PORTFOLIO CATEGORIES SECTION ─── */}
       <div
         id="portfolio-grid"
         ref={projectsRef}
@@ -448,114 +492,53 @@ export function PortfolioListingPage() {
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.03] border border-white/10 mb-3">
               <Flame className="w-3.5 h-3.5 text-[#C3143D]" />
               <span className="text-[#C3143D] text-[11px] font-bold tracking-[0.3em] uppercase">
-                Curated Portfolio
+                Portfolio Categories
               </span>
             </div>
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-sora font-extrabold text-white tracking-tight uppercase">
               Signature{" "}
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-red-200 to-[#C3143D]">
-                Masterpieces.
+                Collections.
               </span>
             </h2>
           </div>
 
           <p className="text-white/50 max-w-md text-sm font-light leading-relaxed">
-            From stadium live shows to cinematic commercial stories, explore how REVO crafts visual legacies that command global attention.
+            Explore our work organized by category. Choose any category to browse its curated events, shoots, and full photo galleries.
           </p>
         </motion.div>
 
-        {/* Editorial Underline Navigation & Minimalist Search Bar */}
+        {/* Summary & Minimalist Search Bar */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
-          className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mt-10 border-b border-white/10"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-10 pb-6 border-b border-white/10"
         >
-          <div className="flex items-center gap-6 sm:gap-8 lg:gap-10 overflow-x-auto no-scrollbar scroll-smooth">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory("All")}
-              className="relative py-4 text-xs sm:text-[13px] font-sora uppercase tracking-[0.2em] transition-colors duration-300 whitespace-nowrap cursor-pointer flex items-center gap-2 group shrink-0"
-            >
-              <span
-                className={`transition-colors duration-300 ${
-                  selectedCategory === "All"
-                    ? "text-white font-extrabold"
-                    : "text-white/40 group-hover:text-white/80 font-semibold"
-                }`}
-              >
-                All Works
-              </span>
-              <span
-                className={`text-[10px] font-mono transition-colors duration-300 ${
-                  selectedCategory === "All"
-                    ? "text-[#C3143D] font-bold"
-                    : "text-white/30 group-hover:text-white/60"
-                }`}
-              >
-                [{String(rawProjects.length).padStart(2, "0")}]
-              </span>
-
-              {selectedCategory === "All" && (
-                <motion.div
-                  layoutId="editorialTabUnderline"
-                  className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#C3143D] shadow-[0_0_12px_rgba(195,20,61,0.9)]"
-                  transition={{ type: "spring", stiffness: 400, damping: 32 }}
-                />
-              )}
-            </button>
-
-            {activeCategories.map((cat: any) => {
-              const isActive = selectedCategory.toLowerCase() === String(cat.id).toLowerCase();
-              return (
-                <button
-                  type="button"
-                  key={cat.id}
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className="relative py-4 text-xs sm:text-[13px] font-sora uppercase tracking-[0.2em] transition-colors duration-300 whitespace-nowrap cursor-pointer flex items-center gap-2 group shrink-0"
-                >
-                  <span
-                    className={`transition-colors duration-300 ${
-                      isActive
-                        ? "text-white font-extrabold"
-                        : "text-white/40 group-hover:text-white/80 font-semibold"
-                    }`}
-                  >
-                    {cat.displayName || cat.nameEn}
-                  </span>
-                  <span
-                    className={`text-[10px] font-mono transition-colors duration-300 ${
-                      isActive
-                        ? "text-[#C3143D] font-bold"
-                        : "text-white/30 group-hover:text-white/60"
-                    }`}
-                  >
-                    [{String(cat.count).padStart(2, "0")}]
-                  </span>
-
-                  {isActive && (
-                    <motion.div
-                      layoutId="editorialTabUnderline"
-                      className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#C3143D] shadow-[0_0_12px_rgba(195,20,61,0.9)]"
-                      transition={{
-                        type: "spring",
-                        stiffness: 400,
-                        damping: 32,
-                      }}
-                    />
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-3 text-xs font-sora uppercase tracking-[0.2em] text-white/50">
+            <Layers size={14} className="text-[#C3143D]" />
+            <span>
+              <strong className="text-white font-bold">
+                {String(enrichedCategories.length).padStart(2, "0")}
+              </strong>{" "}
+              Categories
+            </span>
+            <span className="text-white/20">·</span>
+            <span>
+              <strong className="text-white font-bold">
+                {String(rawProjects.length).padStart(2, "0")}
+              </strong>{" "}
+              Projects
+            </span>
           </div>
 
-          <div className="relative w-full lg:w-64 mb-2.5 shrink-0">
+          <div className="relative w-full sm:w-72 shrink-0">
             <Search
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35 pointer-events-none"
               size={14}
             />
             <Input
-              placeholder="Search projects..."
+              placeholder="Search categories or projects..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-white/[0.03] hover:bg-white/[0.06] focus:bg-white/[0.08] border-white/10 text-white placeholder:text-white/35 pl-9 pr-8 h-9 rounded-full text-xs font-sora tracking-wide focus-visible:ring-[#C3143D] focus-visible:border-[#C3143D] transition-all"
@@ -565,174 +548,320 @@ export function PortfolioListingPage() {
                 type="button"
                 onClick={() => setSearchQuery("")}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white text-xs w-4 h-4 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Clear search"
               >
                 ✕
               </button>
             )}
           </div>
-
         </motion.div>
       </div>
 
-      {/* ── PROJECTS GRID ── */}
-      <div className="max-w-[1400px] mx-auto px-6 pb-24">
-        {filteredProjects.length === 0 ? (
-          <div className="text-center py-24 rounded-3xl border border-white/5 bg-white/[0.01]">
-            <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4 border border-white/10">
-              <Sparkles className="w-6 h-6 text-white/40" />
-            </div>
-            <h3 className="text-xl font-sora font-bold text-white mb-2">
-              No projects found
-            </h3>
-            <p className="text-white/40 text-sm max-w-sm mx-auto">
-              No works match your current selection. Try selecting &apos;All Works&apos; or clearing your search.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategory("All");
-                setSearchQuery("");
-              }}
-              className="mt-6 px-6 py-2.5 rounded-full bg-[#C3143D] text-white text-xs font-bold uppercase tracking-widest hover:scale-105 transition-all cursor-pointer shadow-[0_0_20px_rgba(195,20,61,0.4)]"
-            >
-              Reset Filters
-            </button>
+      {/* ── CATEGORIES GRID (AND SEARCH RESULTS) ── */}
+      <div className="max-w-[1400px] mx-auto px-6 pb-24 relative z-10">
+        {isLoadingCategories ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+            {[...Array(6)].map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl md:rounded-[1.75rem] aspect-[4/3] sm:aspect-[5/4] bg-white/[0.03] border border-white/10 animate-pulse"
+              />
+            ))}
           </div>
-        ) : (
-          <div className="space-y-16">
-            <motion.div
-              layout
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8"
-            >
-              <AnimatePresence mode="popLayout">
-                {filteredProjects.map((project, index) => {
-                  const absoluteIndex = index;
-                  const category = categories.find(
-                    (c: any) => c.id === project.categoryId
-                  );
-                  const categoryTitle = (
-                    project.categoryNameEn ||
-                    category?.nameEn ||
-                    project.categoryNameAr ||
-                    category?.nameAr ||
-                    "Live Production"
-                  ).trim();
-                  const isVideo = project.thumbnailType === MediaType.Video;
-                  const hasCover = isValidImageCover(project.thumbnailUrl);
-                  const projectCaption = (
-                    project.captionEn ||
-                    project.captionAr ||
-                    "Cinematic Project"
-                  ).trim();
-
-                  return (
-                    <motion.div
-                      key={project.id}
-                      layout
-                      initial={{ opacity: 0, y: 30 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, margin: "-40px" }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={{ duration: 0.5, ease: EASE }}
+        ) : !isSearching ? (
+          enrichedCategories.length === 0 ? (
+            <div className="text-center py-24 rounded-3xl border border-white/5 bg-white/[0.01]">
+              <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4 border border-white/10">
+                <Sparkles className="w-6 h-6 text-white/40" />
+              </div>
+              <h3 className="text-xl font-sora font-bold text-white mb-2">
+                No categories available yet
+              </h3>
+              <p className="text-white/40 text-sm max-w-sm mx-auto">
+                Our portfolio collections are being curated and will appear here soon.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-16">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+                {enrichedCategories.map((cat: any, index: number) => (
+                  <motion.div
+                    key={cat.id}
+                    initial={{ opacity: 0, y: 28 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, margin: "-40px" }}
+                    transition={{ duration: 0.55, ease: EASE, delay: Math.min(index * 0.05, 0.25) }}
+                  >
+                    <Link
+                      href={`/portfolio/category/${cat.id}`}
+                      className="block h-full group"
                     >
-                      <Link
-                        href={`/portfolio/${project.id}`}
-                        className="block h-full group"
+                      <motion.div
+                        whileHover={{ y: -6, scale: 1.015 }}
+                        transition={{ duration: 0.4, ease: EASE }}
+                        className="relative rounded-2xl md:rounded-[1.75rem] overflow-hidden aspect-[4/3] sm:aspect-[5/4] border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_40px_rgba(0,0,0,0.75)] hover:shadow-[0_24px_55px_rgba(195,20,61,0.28)] bg-black cursor-pointer h-full flex flex-col justify-between p-6 md:p-7"
                       >
-                        <motion.div
-                          whileHover={{ y: -6, scale: 1.02 }}
-                          transition={{ duration: 0.4, ease: EASE }}
-                          className="relative rounded-2xl md:rounded-[1.75rem] overflow-hidden aspect-[4/5] sm:aspect-[3/4] border border-white/10 hover:border-[#C3143D]/60 transition-all duration-500 shadow-[0_15px_40px_rgba(0,0,0,0.7)] hover:shadow-[0_20px_50px_rgba(195,20,61,0.25)] bg-black cursor-pointer h-full flex flex-col justify-between p-6 md:p-7"
-                        >
-                          {/* Background Media (Black space is default for videos) */}
-                          <div className="absolute inset-0 z-0 overflow-hidden bg-black">
-                            {hasCover ? (
-                              <CloudinaryImage
-                                src={project.thumbnailUrl!}
-                                alt={projectCaption}
-                                fill
-                                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                                className={
-                                  isVideo
-                                    ? "object-contain bg-black transition-transform duration-700 ease-out group-hover:scale-105"
-                                    : "object-cover transition-transform duration-700 ease-out group-hover:scale-108"
-                                }
+                        {/* Category Cover Image */}
+                        <div className="absolute inset-0 z-0 overflow-hidden bg-black">
+                          <CloudinaryImage
+                            src={cat.coverImage}
+                            alt={cat.displayName}
+                            fill
+                            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                            className="object-cover object-[center_25%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/20" />
+                          <div className="absolute inset-0 bg-gradient-to-tr from-[#C3143D]/25 via-transparent to-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
+                        </div>
+
+                        {/* Top Bar: Project Count Badge & Index */}
+                        <div className="relative z-10 flex items-center justify-between">
+                          <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/10 text-white/90 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5 shadow-lg group-hover:border-[#C3143D]/50 transition-colors">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                cat.count > 0
+                                  ? "bg-[#C3143D] animate-pulse shadow-[0_0_8px_#C3143D]"
+                                  : "bg-white/40"
+                              }`}
+                            />
+                            {cat.count > 0
+                              ? `${cat.count} ${cat.count === 1 ? "Project" : "Projects"}`
+                              : "Coming Soon"}
+                          </div>
+                          <span className="text-white/35 font-sora font-extrabold text-sm tracking-wider group-hover:text-white/85 transition-colors">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                        </div>
+
+                        {/* Bottom Content: Category Title & Explore CTA */}
+                        <div className="relative z-10 mt-auto pt-8">
+                          <h3 className="text-2xl md:text-[1.7rem] font-sora font-extrabold uppercase text-white tracking-tight group-hover:text-red-100 transition-colors drop-shadow-md leading-tight">
+                            {cat.displayName}
+                          </h3>
+
+                          <div className="mt-4 pt-4 border-t border-white/15 flex items-center justify-between">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C3143D] group-hover:text-red-300 transition-colors">
+                              {cat.count > 0 ? "Explore Category" : "View Category"}
+                            </span>
+                            <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-md group-hover:bg-[#C3143D] flex items-center justify-center transition-colors">
+                              <ArrowUpRight
+                                size={14}
+                                className="text-white group-hover:rotate-45 transition-transform duration-300"
                               />
-                            ) : isVideo ? (
-                              <div className="w-full h-full bg-black" />
-                            ) : (
-                              <CloudinaryImage
-                                src="/images/revo-hero-bg.jpg"
-                                alt={projectCaption}
-                                fill
-                                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                                className="object-cover transition-transform duration-700 ease-out group-hover:scale-108"
-                              />
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-black/25" />
-                            <div className="absolute inset-0 bg-gradient-to-tr from-[#C3143D]/25 via-transparent to-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
-                          </div>
-
-                          {/* Center Play Button for Video Items */}
-                          {isVideo && (
-                            <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
-                              <div className="w-14 h-14 rounded-full bg-[#C3143D] text-white flex items-center justify-center shadow-[0_0_30px_rgba(195,20,61,0.55)] group-hover:scale-110 transition-transform duration-300">
-                                <Play size={22} className="fill-current ml-0.5" />
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Top Bar: Category Pill & Index Number */}
-                          <div className="relative z-10 flex items-center justify-between">
-                            <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/10 text-white/90 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5 shadow-lg group-hover:border-[#C3143D]/40 transition-colors">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#C3143D] animate-pulse shadow-[0_0_8px_#C3143D]" />
-                              {categoryTitle}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-white/30 font-sora font-extrabold text-sm tracking-wider group-hover:text-white/80 transition-colors">
-                                {String(absoluteIndex + 1).padStart(2, "0")}
-                              </span>
                             </div>
                           </div>
+                        </div>
 
-                          {/* Bottom Content Area */}
-                          <div className="relative z-10 mt-auto pt-8">
-                            <h3 className="text-xl md:text-2xl font-sora font-extrabold text-white tracking-tight group-hover:text-red-100 transition-colors drop-shadow-md leading-snug">
-                              {projectCaption}
-                            </h3>
+                        {/* Hover Light Sheen */}
+                        <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full bg-gradient-to-r from-transparent via-white/10 to-transparent transition-transform duration-1000 pointer-events-none" />
+                      </motion.div>
+                    </Link>
+                  </motion.div>
+                ))}
+              </div>
 
-                            <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C3143D] group-hover:text-red-300 transition-colors">
-                                {isVideo ? "Watch Film" : "View Case Study"}
-                              </span>
-                              <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-md group-hover:bg-[#C3143D] flex items-center justify-center transition-colors">
-                                <ArrowUpRight
-                                  size={14}
-                                  className="text-white group-hover:rotate-45 transition-transform duration-300"
-                                />
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full bg-gradient-to-r from-transparent via-white/10 to-transparent transition-transform duration-1000 pointer-events-none" />
-                        </motion.div>
-                      </Link>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </motion.div>
-
-            {/* ── TOTAL PROJECTS COUNT ── */}
-            <div className="flex items-center justify-center pt-10 border-t border-white/10">
-              <div className="text-xs text-white/40 tracking-wider uppercase font-semibold">
-                Total{" "}
-                <span className="text-white font-bold">
-                  {filteredProjects.length}
-                </span>{" "}
-                Projects
+              {/* Footer Count */}
+              <div className="flex items-center justify-center pt-10 border-t border-white/10">
+                <div className="text-xs text-white/40 tracking-wider uppercase font-semibold">
+                  Showing{" "}
+                  <span className="text-white font-bold">
+                    {enrichedCategories.length}
+                  </span>{" "}
+                  Portfolio Categories
+                </div>
               </div>
             </div>
+          )
+        ) : (
+          /* ── SEARCH RESULTS VIEW (MATCHING CATEGORIES + PROJECTS) ── */
+          <div className="space-y-14">
+            {matchingCategories.length === 0 && matchingProjects.length === 0 ? (
+              <div className="text-center py-24 rounded-3xl border border-white/5 bg-white/[0.01]">
+                <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4 border border-white/10">
+                  <Search className="w-6 h-6 text-white/40" />
+                </div>
+                <h3 className="text-xl font-sora font-bold text-white mb-2">
+                  No results found
+                </h3>
+                <p className="text-white/40 text-sm max-w-sm mx-auto">
+                  No categories or projects match &ldquo;{searchQuery}&rdquo;. Try a different keyword.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="mt-6 px-6 py-2.5 rounded-full bg-[#C3143D] text-white text-xs font-bold uppercase tracking-widest hover:scale-105 transition-all cursor-pointer shadow-[0_0_20px_rgba(195,20,61,0.4)]"
+                >
+                  Clear Search
+                </button>
+              </div>
+            ) : (
+              <>
+                {matchingCategories.length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-2.5 mb-6">
+                      <Layers size={14} className="text-[#C3143D]" />
+                      <h3 className="text-xs font-sora font-bold uppercase tracking-[0.25em] text-white/70">
+                        Matching Categories ({matchingCategories.length})
+                      </h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+                      {matchingCategories.map((cat: any, index: number) => (
+                        <Link
+                          key={cat.id}
+                          href={`/portfolio/category/${cat.id}`}
+                          className="block h-full group"
+                        >
+                          <div className="relative rounded-2xl overflow-hidden aspect-[4/3] border border-white/10 hover:border-[#C3143D]/70 transition-all duration-500 shadow-[0_15px_35px_rgba(0,0,0,0.7)] bg-black h-full flex flex-col justify-between p-6">
+                            <div className="absolute inset-0 z-0 overflow-hidden bg-black">
+                              <CloudinaryImage
+                                src={cat.coverImage}
+                                alt={cat.displayName}
+                                fill
+                                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                                className="object-cover object-[center_25%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-black/20" />
+                            </div>
+
+                            <div className="relative z-10 flex items-center justify-between">
+                              <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/10 text-white/90 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#C3143D]" />
+                                {cat.count} {cat.count === 1 ? "Project" : "Projects"}
+                              </div>
+                              <span className="text-white/35 font-sora font-extrabold text-sm">
+                                {String(index + 1).padStart(2, "0")}
+                              </span>
+                            </div>
+
+                            <div className="relative z-10 mt-auto pt-6 flex items-end justify-between gap-3">
+                              <h4 className="text-xl font-sora font-extrabold uppercase text-white tracking-tight">
+                                {cat.displayName}
+                              </h4>
+                              <div className="w-8 h-8 rounded-full bg-white/10 group-hover:bg-[#C3143D] flex items-center justify-center transition-colors shrink-0">
+                                <ArrowUpRight size={14} className="text-white" />
+                              </div>
+                            </div>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {matchingProjects.length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-2.5 mb-6">
+                      <Images size={14} className="text-[#C3143D]" />
+                      <h3 className="text-xs font-sora font-bold uppercase tracking-[0.25em] text-white/70">
+                        Matching Projects ({matchingProjects.length})
+                      </h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8 items-start">
+                      <AnimatePresence mode="popLayout">
+                        {matchingProjects.map((project, index) => {
+                          const category = categories.find(
+                            (c: any) => c.id === project.categoryId
+                          );
+                          const categoryTitle = (
+                            project.categoryNameEn ||
+                            category?.nameEn ||
+                            project.categoryNameAr ||
+                            category?.nameAr ||
+                            "Portfolio"
+                          ).trim();
+                          const isVideo = project.thumbnailType === MediaType.Video;
+                          const hasCover = isValidImageCover(project.thumbnailUrl);
+                          const projectCaption = (
+                            project.captionEn ||
+                            project.captionAr ||
+                            "Cinematic Project"
+                          ).trim();
+
+                          return (
+                            <motion.div
+                              key={project.id}
+                              layout
+                              initial={{ opacity: 0, y: 20 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, scale: 0.95 }}
+                              transition={{ duration: 0.4, ease: EASE }}
+                            >
+                              <Link
+                                href={`/portfolio/${project.id}`}
+                                className="block group"
+                              >
+                                <div className="relative rounded-2xl overflow-hidden border border-white/10 hover:border-[#C3143D]/60 transition-all duration-500 shadow-[0_15px_40px_rgba(0,0,0,0.7)] bg-[#0b0b0b] cursor-pointer flex flex-col">
+                                  <div
+                                    className={`relative w-full overflow-hidden bg-black ${
+                                      !hasCover && isVideo ? "aspect-video" : ""
+                                    }`}
+                                  >
+                                    {hasCover ? (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src={getOptimizedImageUrl(project.thumbnailUrl!, 960)}
+                                        alt={projectCaption}
+                                        loading="lazy"
+                                        className="w-full h-auto block object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                                      />
+                                    ) : isVideo ? (
+                                      <div className="w-full h-full bg-black" />
+                                    ) : (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src="/images/revo-hero-bg.jpg"
+                                        alt={projectCaption}
+                                        loading="lazy"
+                                        className="w-full h-auto block object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                                      />
+                                    )}
+                                    <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 via-black/20 to-transparent pointer-events-none" />
+
+                                    {isVideo && (
+                                      <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+                                        <div className="w-14 h-14 rounded-full bg-[#C3143D] text-white flex items-center justify-center shadow-[0_0_30px_rgba(195,20,61,0.55)] group-hover:scale-110 transition-transform duration-300">
+                                          <Play size={22} className="fill-current ml-0.5" />
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    <div className="absolute top-4 left-4 right-4 z-10 flex items-center justify-between pointer-events-none">
+                                      <div className="px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white/95 text-[10px] font-bold tracking-widest uppercase flex items-center gap-1.5">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-[#C3143D]" />
+                                        {categoryTitle}
+                                      </div>
+                                      <span className="text-white/75 font-sora font-extrabold text-xs px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10">
+                                        {String(index + 1).padStart(2, "0")}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="p-5 bg-gradient-to-b from-[#111111] to-[#080808] border-t border-white/10 flex flex-col gap-3">
+                                    <h4 className="text-lg md:text-xl font-sora font-extrabold text-white tracking-tight group-hover:text-red-100 transition-colors leading-snug">
+                                      {projectCaption}
+                                    </h4>
+                                    <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+                                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C3143D]">
+                                        {isVideo ? "Watch Film" : "Open Gallery"}
+                                      </span>
+                                      <div className="w-7 h-7 rounded-full bg-white/10 group-hover:bg-[#C3143D] flex items-center justify-center transition-colors">
+                                        <ArrowUpRight size={13} className="text-white" />
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              </Link>
+                            </motion.div>
+                          );
+                        })}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>

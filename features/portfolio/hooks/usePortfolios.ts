@@ -8,6 +8,7 @@ export const PORTFOLIO_QUERY_KEYS = {
   lists: () => [...PORTFOLIO_QUERY_KEYS.all, "list"] as const,
   list: (filters: { pageIndex: number; pageSize: number; categoryId?: string }) => [...PORTFOLIO_QUERY_KEYS.lists(), filters] as const,
   publicAll: () => [...PORTFOLIO_QUERY_KEYS.all, "public-all"] as const,
+  publicByCategory: (categoryId: string) => [...PORTFOLIO_QUERY_KEYS.all, "public-category", categoryId] as const,
   details: () => [...PORTFOLIO_QUERY_KEYS.all, "detail"] as const,
   detail: (id: string) => [...PORTFOLIO_QUERY_KEYS.details(), id] as const,
 };
@@ -24,6 +25,18 @@ export const usePublicPortfolios = () => {
     queryKey: PORTFOLIO_QUERY_KEYS.publicAll(),
     queryFn: () =>
       fetchAllPaginated((page, size) => portfolioService.getAll(page, size), 100),
+  });
+};
+
+export const usePublicPortfoliosByCategory = (categoryId: string | null) => {
+  return useQuery({
+    queryKey: PORTFOLIO_QUERY_KEYS.publicByCategory(categoryId || ""),
+    queryFn: () =>
+      fetchAllPaginated(
+        (page, size) => portfolioService.getAll(page, size, categoryId || undefined),
+        100
+      ),
+    enabled: !!categoryId,
   });
 };
 
